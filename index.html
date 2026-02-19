@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AN GRAVITY Design Lab - Standalone</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+        body { 
+            font-family: 'Inter', sans-serif; 
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // Lucide 아이콘을 React에서 사용하기 위한 간단한 컴포넌트
+        const Icon = ({ name, size = 20, className = "" }) => {
+            useEffect(() => {
+                if (window.lucide) {
+                    window.lucide.createIcons();
+                }
+            }, [name]);
+            return <i data-lucide={name} style={{ width: size, height: size }} className={className}></i>;
+        };
+
+        const App = () => {
+            const [userApiKey, setUserApiKey] = useState('');
+            const [prompt, setPrompt] = useState('');
+            const [style, setStyle] = useState('Minimalist 3D');
+            const [loading, setLoading] = useState(false);
+            const [status, setStatus] = useState('');
+            const [generatedImageUrl, setGeneratedImageUrl] = useState(null);
+            const [optimizedPrompt, setOptimizedPrompt] = useState('');
+
+            const styles = {
+                "Minimalist 3D": "high-end 3D render, Apple aesthetic, white studio background, soft ambient lighting, clean geometric shapes, C4D, 8k",
+                "Vector Flat": "minimalist vector illustration, clean lines, professional branding style, trending on Dribbble, pastel palette",
+                "Glassmorphism": "frosted glass effect, translucent materials, soft gradients, modern UI design elements, sophisticated depth",
+                "Dark Tech": "sleek metallic textures, neon accents, futuristic industrial design, cinematic lighting, 8k resolution"
+            };
+
+            const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+            const fetchWithRetry = async (url, options, retries = 5, backoff = 1000) => {
+                for (let i = 0; i < retries; i++) {
+                    try {
+                        const response = await fetch(url, options);
+                        if (response.ok) return await response.json();
+                        // 429(Too Many Requests) 또는 500 이상의 에러일 경우 재시도
+                        if (response.status !== 429 && response.status < 500) break;
+                    } catch (e) {
+                        if (i === retries - 1) throw e;
+                    }
+                    await sleep(backoff * Math.pow(2, i));
+                }
+                throw new Error("API 요청에 실패했습니다. 키 권한을 확인하거나 나중에 시도해주세요.");
+            };
+
+            const handleGenerate = async () => {
+                if (!userApiKey) {
+                    alert("먼저 상단에 Gemini API Key를 입력해주세요!");
+                    return;
+                }
+                if (!prompt) {
+                    alert("생성할 컨셉 아이디어를 입력해주세요.");
+                    return;
+                }
+
+                setLoading(true);
+                setStatus('AI가 프롬프트를 정교화하는 중...');
+                setGeneratedImageUrl(null);
+
+                try {
+                    // 1. Gemini 프롬프트 최적화
+                    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${userApiKey}`;
+                    const geminiResult = await fetchWithRetry(geminiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: `Input: ${prompt}, Style: ${styles[style]}. Create a professional design prompt.` }] }],
+                            systemInstruction: { parts: [{ text: "당신은 세계적인 아트 디렉터입니다. 세련된 이미지 생성을 위한 영어 프롬프트만 한 문장으로 출력하세요." }] }
+                        })
+                    });
+
+                    const refinedPrompt = geminiResult.candidates?.[0]?.content?.parts?.[0]?.text || prompt;
+                    setOptimizedPrompt(refinedPrompt);
+                    setStatus('Imagen 4.0이 디자인을 렌더링하는 중...');
+
+                    // 2. Imagen 이미지 생성
+                    const imagenUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-001:predict?key=${userApiKey}`;
+                    const imagenResult = await fetchWithRetry(imagenUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            instances: { prompt: refinedPrompt },
+                            parameters: { sampleCount: 1 }
+                        })
+                    });
+
+                    if (imagenResult.predictions?.[0]?.bytesBase64Encoded) {
+                        const base64 = imagenResult.predictions[0].bytesBase64Encoded;
+                        setGeneratedImageUrl(`data:image/png;base64,${base64}`);
+                        setStatus('');
+                    } else {
+                        throw new Error("결과물을 생성하지 못했습니다. 결제 계정 여부를 확인하세요.");
+                    }
+                } catch (error) {
+                    setStatus(`오류: ${error.message}`);
+                    console.error(error);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-screen flex flex-col">
+                    {/* Header */}
+                    <header className="border-b border-slate-200 bg-white/80 backdrop-blur-md sticky top-0 z-10 px-6 py-4">
+                        <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
+                            <div className="flex items-center gap-2">
+                                <div className="bg-slate-900 p-2 rounded-xl text-white shadow-lg">
+                                    <Icon name="sparkles" size={20} />
+                                </div>
+                                <h1 className="text-xl font-black tracking-tighter uppercase">Antigravity <span className="text-indigo-600">Lab</span></h1>
+                            </div>
+                            
+                            <div className="flex items-center gap-2 w-full md:w-auto">
+                                <div className="relative w-full md:w-64">
+                                    <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-slate-400">
+                                        <Icon name="key" size={14} />
+                                    </div>
+                                    <input 
+                                        type="password" 
+                                        placeholder="Gemini API Key"
+                                        className="w-full text-xs border border-slate-200 pl-9 pr-4 py-2.5 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm"
+                                        value={userApiKey}
+                                        onChange={(e) => setUserApiKey(e.target.value)}
+                                    />
+                                </div>
+                                <a 
+                                    href="https://aistudio.google.dev/" 
+                                    target="_blank" 
+                                    className="p-2.5 text-slate-400 hover:text-indigo-600 transition-colors"
+                                    title="API 키 발급받기"
+                                >
+                                    <Icon name="external-link" size={18} />
+                                </a>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* Main Content */}
+                    <main className="max-w-6xl mx-auto px-6 py-10 w-full flex-1">
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+                            {/* Left Panel: Inputs */}
+                            <div className="lg:col-span-4 space-y-8">
+                                <section className="space-y-4">
+                                    <label className="text-[15px] font-bold text-slate-400 uppercase tracking-[0.-1em] flex items-center gap-2">
+                                        <Icon name="palette" size={20} /> 스타일 선택
+                                    </label>
+                                    <div className="space-y-2">
+                                        {Object.keys(styles).map((s) => (
+                                            <button
+                                                key={s}
+                                                onClick={() => setStyle(s)}
+                                                className={`w-full text-left px-5 py-4 rounded-2xl border-2 transition-all duration-300 flex items-center justify-between group ${
+                                                    style === s 
+                                                    ? 'bg-indigo-600 border-indigo-600 text-white shadow-xl shadow-indigo-100 translate-x-1' 
+                                                    : 'bg-white border-slate-100 text-slate-500 hover:border-indigo-200 hover:text-slate-700'
+                                                }`}
+                                            >
+                                                <span className="font-semibold">{s}</span>
+                                                <Icon name="chevron-right" size={16} className={style === s ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 transition-opacity'} />
+                                            </button>
+                                        ))}
+                                    </div>
+                                </section>
+
+                                <section className="space-y-4">
+                                    <label className="text-[15px] font-bold text-slate-400 uppercase tracking-[0.-1em] flex items-center gap-1">
+                                        <Icon name="edit-3" size={18} /> 디자인 컨셉
+                                    </label>
+                                    <div className="relative">
+                                        <textarea
+                                            value={prompt}
+                                            onChange={(e) => setPrompt(e.target.value)}
+                                            placeholder="어떤 영감을 시각화할까요? (예: 떠다니는 디지털 모래시계)"
+                                            className="w-full h-40 px-5 py-4 rounded-2xl border-2 border-slate-100 focus:border-indigo-500 outline-none transition-all resize-none bg-white shadow-sm placeholder:text-slate-300"
+                                        />
+                                    </div>
+                                </section>
+
+                                <button
+                                    onClick={handleGenerate}
+                                    disabled={loading || !prompt}
+                                    className={`w-full py-5 rounded-2xl font-bold text-lg flex items-center justify-center gap-3 transition-all transform active:scale-95 shadow-2xl ${
+                                        loading || !prompt 
+                                        ? 'bg-slate-100 text-slate-400 cursor-not-allowed shadow-none' 
+                                        : 'bg-slate-900 text-white hover:bg-indigo-700 hover:shadow-indigo-200'
+                                    }`}
+                                >
+                                    {loading ? <Icon name="loader-2" className="animate-spin" /> : <Icon name="zap" />}
+                                    {loading ? '렌더링 중...' : '디자인 생성하기'}
+                                </button>
+                                
+                                {status && (
+                                    <div className="flex items-center gap-3 p-4 bg-indigo-50 text-indigo-700 rounded-2xl text-xs font-bold animate-pulse">
+                                        <div className="w-2 h-2 bg-indigo-600 rounded-full"></div>
+                                        {status}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Right Panel: Result Display */}
+                            <div className="lg:col-span-8 flex flex-col">
+                                <div className="bg-white rounded-[2rem] border-2 border-slate-50 shadow-2xl overflow-hidden min-h-[500px] flex-1 flex flex-col relative group">
+                                    {generatedImageUrl ? (
+                                        <div className="flex-1 relative overflow-hidden">
+                                            <img 
+                                                src={generatedImageUrl} 
+                                                className="w-full h-full object-cover animate-in fade-in zoom-in duration-1000" 
+                                                alt="AI Generated"
+                                            />
+                                            <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-all duration-500 flex items-center justify-center backdrop-blur-sm">
+                                                <button 
+                                                    onClick={() => {
+                                                        const a = document.createElement('a');
+                                                        a.href = generatedImageUrl;
+                                                        a.download = `antigravity-${Date.now()}.png`;
+                                                        a.click();
+                                                    }}
+                                                    className="bg-white text-slate-900 px-8 py-4 rounded-full font-black flex items-center gap-2 hover:scale-105 transition-transform"
+                                                >
+                                                    <Icon name="download" /> HIGH-RES 저장하기
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="flex-1 flex flex-col items-center justify-center p-12 text-center space-y-6">
+                                            <div className="w-24 h-24 bg-slate-50 rounded-[2.5rem] flex items-center justify-center text-slate-200 border-2 border-dashed border-slate-100">
+                                                <Icon name="image" size={48} />
+                                            </div>
+                                            <div className="space-y-2">
+                                                <h3 className="text-xl font-bold text-slate-800">준비된 디자인이 없습니다</h3>
+                                                <p className="text-slate-400 max-w-xs mx-auto text-sm leading-relaxed">왼쪽에서 스타일과 컨셉을 정한 뒤 생성하기 버튼을 누르면 안티그라비티 디자인이 시작됩니다.</p>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {optimizedPrompt && (
+                                        <div className="p-8 bg-slate-50/50 backdrop-blur border-t border-slate-100">
+                                            <div className="flex items-center gap-2 mb-4 text-[10px] font-black uppercase tracking-[0.2em] text-indigo-500">
+                                                <Icon name="cpu" size={14} /> AI Optimized Prompt
+                                            </div>
+                                            <p className="text-xs font-mono text-slate-500 italic leading-relaxed">
+                                                "{optimizedPrompt}"
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </main>
+
+                    {/* Footer */}
+                    <footer className="max-w-6xl mx-auto px-6 py-8 w-full border-t border-slate-100 text-center">
+                        <p className="text-[10px] font-bold text-slate-300 uppercase tracking-[0.3em]">
+                            Powered by Gemini 2.5 & Imagen 4.0
+                        </p>
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
